@@ -89,6 +89,25 @@ offline-handling logic. The `sync` feature (`sync_screen.dart`) is a manual "rec
 re-triggers `loadTasks()`/`loadOrders()` in sequence; it has no real background sync or outbox for offline
 writes yet — writes (e.g. `createOrder`) are online-only.
 
+**Confirmed 2026-10-03, with no code changes yet — this is a real gap, not a misunderstanding**: writes
+(`createOrder`, `startVisit`) are synchronous `Dio` calls fired at the moment the button is tapped, full
+stop. There is no queueing of any kind. `CartNotifier` (`catalog_providers.dart`) is pure in-memory
+Riverpod state — grepped for `Hive`/`SharedPreferences`/persistence there and found none. So: order
+creation (or visit start) with no network at that instant just shows an error (`ApiClient.parseError`)
+and nothing is saved anywhere. The cart survives if the agent stays on-screen and manually retaps the
+button once a connection comes back (it's still sitting in memory) — but if the app process gets killed
+first (Android backgrounding it under memory pressure, a forced close, a reboot — all routine on a field
+agent's phone), the whole cart is gone and has to be re-entered from scratch. No auto-retry, no
+persistence, no "comes back online and sends itself" behavior exists today.
+
+Notably, `sync_screen.dart`'s "ОТПРАВИТЬ" (send) tab already has UI shaped exactly for an outbox — a
+`_CounterTable` with "отправлено / ошибка" columns per document type (Визиты, Заказы, Фотоотчёты,
+Накладные, Кассовые чеки, Замена, Возврат) — but every row is hardcoded to `'0'` and the send button
+itself is `onPressed: null`, permanently disabled. Reads as a UI shell built ahead of an outbox that was
+planned but never implemented, not as a finished dead feature. If asked to build real offline support,
+this is probably the intended shape to fill in (Hive-backed pending-write queue, flushed on network
+return and/or on tapping this tab), not a new design.
+
 ### Discounts & promotions (`activities`)
 
 Backend models three independent discount mechanisms on `Activity` (`rmt-web/apps/activities/models.py`);
@@ -156,8 +175,11 @@ inspecting the running container directly, no source checked out anywhere we hav
   isDisabled, loginEndpointURL, serviceEndpointURL }`. `loginEndpointURL` and `serviceEndpointURL` are
   identical in every row seen so far — client only needs `serviceEndpointURL`.
 - **Public URL** (dev): `https://dev2-mgmt.rmt.kz/` (nginx container `nginx20` on the shared host proxies
-  `dev2-mgmt.rmt.kz` → `rmt-api-ce:5008`). Prod's equivalent hostname is unconfirmed — do not guess it,
-  ask/verify before filling in `env/prod.json`'s `TENANT_API_URL`.
+  `dev2-mgmt.rmt.kz` → `rmt-api-ce:5008`). **Prod URL confirmed 2026-10-06: `https://ce.rmt.kz/`** —
+  `GET /api/v1/tenant-settings?domain=raimbek` returns 200 JSON with no key/auth (the existing
+  `rmt-mobile` app's TenantService also points there). No backup instance exists. Office network may
+  block it via a Fortinet web filter — test from mobile data. `env/prod.json`'s `TENANT_API_URL` can now
+  be set to it.
 - **Backing DB**: Postgres container `postgresql20` (not the regular `rmt-web` postgres), database
   `rmtmgmt`, table `Tenant`. Queried directly on `rmt20-dev` and got back only 5 rows (`raimbek`,
   `maximus`, `asd`, `raimbek-dev`, `kws`) — `asd` looks like stray test data (`ShortName` doesn't match
