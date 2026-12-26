@@ -21,6 +21,10 @@ class OutboxItem {
   // Причина отказа сервера. null — документ ждёт отправки
   final String? rejection;
 
+  // Визит ещё идёт: лежит на диске, чтобы не потеряться, но отправлять его
+  // рано — нет времени окончания. При завершении запись заменяется закрытой
+  final bool isOpen;
+
   const OutboxItem({
     required this.id,
     required this.type,
@@ -28,6 +32,7 @@ class OutboxItem {
     required this.payload,
     required this.createdAt,
     this.rejection,
+    this.isOpen = false,
   });
 
   bool get isRejected => rejection != null;

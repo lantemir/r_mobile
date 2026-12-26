@@ -9,6 +9,7 @@ class OutboxItemModel {
     'payload': item.payload,
     'created_at': item.createdAt.toUtc().toIso8601String(),
     'rejection': item.rejection,
+    'is_open': item.isOpen,
   };
 
   static OutboxItem fromJson(Map<String, dynamic> json) => OutboxItem(
@@ -18,5 +19,6 @@ class OutboxItemModel {
     payload: json['payload'] as Map<String, dynamic>,
     createdAt: DateTime.parse(json['created_at'] as String),
     rejection: json['rejection'] as String?,
+    isOpen: json['is_open'] as bool? ?? false,
   );
 }
