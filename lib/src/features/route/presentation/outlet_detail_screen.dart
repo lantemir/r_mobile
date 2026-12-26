@@ -71,9 +71,7 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
         _ticker = null;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Визит завершён • ${_formatElapsed(next.elapsed!)}',
-            ),
+            content: Text('Визит завершён • ${_formatElapsed(next.elapsed!)}'),
             backgroundColor: Colors.green,
           ),
         );
@@ -216,12 +214,6 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
               const SizedBox(height: 16),
             ],
 
-            // ── История визитов ──
-            _SectionTitle('История визитов'),
-            const SizedBox(height: 8),
-            _VisitsHistory(outletId: widget.outlet.id),
-            const SizedBox(height: 16),
-
             // ── Кнопка начать визит ──
             SizedBox(
               width: double.infinity,
@@ -346,6 +338,10 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
                 ),
               ),
             ],
+
+            // ── История визитов ── (под кнопками, свёрнута по умолчанию)
+            const SizedBox(height: 16),
+            _VisitsHistoryTile(outletId: widget.outlet.id),
           ],
         ),
       ),
@@ -371,9 +367,7 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
           FilledButton(
             onPressed: () {
               Navigator.pop(dialogContext);
-              ref
-                  .read(visitProvider(widget.outlet.id).notifier)
-                  .endVisit();
+              ref.read(visitProvider(widget.outlet.id).notifier).endVisit();
             },
             child: const Text('Завершить'),
           ),
@@ -386,6 +380,38 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
 // ──────────────────────────────────────────
 // История визитов
 // ──────────────────────────────────────────
+
+// Раскрывающийся блок. Пока он свёрнут, ExpansionTile не строит содержимое,
+// поэтому история запрашивается с сервера только при раскрытии
+class _VisitsHistoryTile extends StatelessWidget {
+  final String outletId;
+  const _VisitsHistoryTile({required this.outletId});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: BorderSide(color: colorScheme.outlineVariant),
+    );
+
+    return ExpansionTile(
+      leading: const Icon(Icons.history_rounded),
+      title: const Text(
+        'История визитов',
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      // Одинаковый вид в свёрнутом и раскрытом состоянии
+      shape: shape,
+      collapsedShape: shape,
+      backgroundColor: colorScheme.surface,
+      collapsedBackgroundColor: colorScheme.surface,
+      clipBehavior: Clip.antiAlias,
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [_VisitsHistory(outletId: outletId)],
+    );
+  }
+}
 
 class _VisitsHistory extends ConsumerWidget {
   final String outletId;
@@ -405,96 +431,97 @@ class _VisitsHistory extends ConsumerWidget {
       );
     }
 
-    if (state.visits.isEmpty) {
-      return _InfoCard(
-        child: Row(
-          children: [
-            Icon(
-              Icons.history_rounded,
-              color: colorScheme.onSurfaceVariant,
-              size: 20,
-            ),
-            const SizedBox(width: 12),
-            Text(
-              'Визитов ещё не было',
-              style: TextStyle(
-                fontSize: 13,
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+    // Без сети история не загрузится — это не то же самое, что «визитов не было»
+    if (state.error != null) {
+      return Text(
+        state.error!,
+        style: TextStyle(fontSize: 13, color: colorScheme.error),
       );
     }
 
-    return _InfoCard(
-      child: Column(
-        children: state.visits.asMap().entries.map((entry) {
-          final i = entry.key;
-          final visit = entry.value;
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: visit.isCompleted
-                            ? Colors.green.shade50
-                            : Colors.blue.shade50,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        visit.isCompleted
-                            ? Icons.check_circle_rounded
-                            : Icons.play_circle_rounded,
-                        color: visit.isCompleted ? Colors.green : Colors.blue,
-                        size: 20,
-                      ),
+    if (state.visits.isEmpty) {
+      return Row(
+        children: [
+          Icon(
+            Icons.history_rounded,
+            color: colorScheme.onSurfaceVariant,
+            size: 20,
+          ),
+          const SizedBox(width: 12),
+          Text(
+            'Визитов ещё не было',
+            style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      children: state.visits.asMap().entries.map((entry) {
+        final i = entry.key;
+        final visit = entry.value;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: visit.isCompleted
+                          ? Colors.green.shade50
+                          : Colors.blue.shade50,
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            visit.formattedDate,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
+                    child: Icon(
+                      visit.isCompleted
+                          ? Icons.check_circle_rounded
+                          : Icons.play_circle_rounded,
+                      color: visit.isCompleted ? Colors.green : Colors.blue,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          visit.formattedDate,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
-                          Text(
-                            visit.isCompleted
-                                ? 'Завершён • ${visit.duration}'
-                                : 'В процессе',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
+                        ),
+                        Text(
+                          visit.isCompleted
+                              ? 'Завершён • ${visit.duration}'
+                              : 'В процессе',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colorScheme.onSurfaceVariant,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      visit.id.substring(0, 8),
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                  ),
+                  Text(
+                    visit.id.substring(0, 8),
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (i < state.visits.length - 1)
-                Divider(height: 1, color: colorScheme.outlineVariant),
-            ],
-          );
-        }).toList(),
-      ),
+            ),
+            if (i < state.visits.length - 1)
+              Divider(height: 1, color: colorScheme.outlineVariant),
+          ],
+        );
+      }).toList(),
     );
   }
 }
