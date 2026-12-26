@@ -41,6 +41,21 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     final cartState = ref.watch(cartProvider);
     final colorScheme = Theme.of(context).colorScheme;
 
+    // Справочники заказа грузим уже здесь: от договора и типа цены зависят
+    // цены каталога. Экран оформления потом возьмёт их готовыми
+    ref.listen(orderCreationRefsProvider(widget.counterpartyId), (_, next) {
+      final refs = next.valueOrNull;
+      if (refs == null) return;
+      // Уже выбранный агентом тип цены не сбрасываем
+      if (ref.read(catalogProvider(widget.outletId)).priceTypeId != null) {
+        return;
+      }
+      final typeId = refs.priceTypeIdFor(refs.defaultContractId);
+      if (typeId == null) return;
+      ref.read(catalogProvider(widget.outletId).notifier).setPriceType(typeId);
+      ref.read(cartProvider.notifier).setPriceType(typeId);
+    });
+
     return Scaffold(
       backgroundColor: colorScheme.surfaceContainerLowest,
       appBar: AppBar(
@@ -892,17 +907,17 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
   // корзины лежат на разных складах — заказ по ним одним запросом не оформить)
   String? _localError;
 
-  // Тип цены / договор / тип оплаты — если вариант один, подставляем сразу;
-  // если несколько — пользователь выбирает сам через выпадающий список ниже
-  String? _priceTypeId;
+  // Договор / тип оплаты — если вариант один, подставляем сразу;
+  // если несколько — пользователь выбирает сам через выпадающий список ниже.
+  // Выбранный тип цены хранит каталог (priceTypeId): от него зависят цены
   String? _paymentTypeId;
   String? _contractId;
   bool _refsInitialized = false;
 
-  String? _defaultRefId(List<OrderRefOption> options) {
-    if (options.isEmpty) return null;
-    final def = options.where((o) => o.isDefault);
-    return def.isNotEmpty ? def.first.id : options.first.id;
+  void _setPriceType(String? id) {
+    if (id == null) return;
+    ref.read(catalogProvider(widget.outletId).notifier).setPriceType(id);
+    ref.read(cartProvider.notifier).setPriceType(id);
   }
 
   @override
@@ -915,33 +930,39 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
     final cartState = ref.read(cartProvider);
 
     // Заказ идёт с одного склада, а сервер отклонит позицию, если остатков
-    // по ней нет именно на этом складе — поэтому берём склад по остаткам
-    // товаров корзины, а не первый попавшийся из справочника.
-    final warehouseIds = cartState.cartItems
-        .map((ci) => ci.item.warehouseId)
-        .whereType<String>()
-        .toSet();
+    // по ней нет именно на этом складе — поэтому ищем склад, где хватает
+    // всех товаров корзины, а не первый попавшийся из справочника.
+    final warehouse = pickWarehouse(cartState.cartItems);
 
-    if (warehouseIds.length > 1) {
+    if (!warehouse.ok) {
       setState(() {
         _localError =
-            'Товары в корзине с разных складов — оформите их отдельными заказами.';
+            'Нет одного склада, где хватает всех товаров корзины. '
+            'Уменьшите количество или оформите отдельными заказами.';
       });
       return;
     }
 
     // Справочники (тип цены/оплаты, договор) ещё грузятся или не загрузились —
     // без них заказ отправлять нельзя, иначе не тот вариант уйдёт на сервер
-    final refs = ref
-        .read(orderCreationRefsProvider(widget.counterpartyId))
-        .valueOrNull;
-    if (refs == null ||
-        refs.priceTypes.isEmpty ||
-        refs.paymentTypes.isEmpty ||
-        refs.contracts.isEmpty) {
-      setState(() {
-        _localError = 'Справочники ещё не загружены, попробуйте ещё раз';
-      });
+    final refsProvider = orderCreationRefsProvider(widget.counterpartyId);
+    final refsAsync = ref.read(refsProvider);
+    final refs = refsAsync.valueOrNull;
+    final priceTypeId = ref
+        .read(catalogProvider(widget.outletId))
+        .priceTypeId;
+    String? refsError;
+    if (refs == null) {
+      refsError = 'Справочники ещё не загружены, попробуйте ещё раз';
+      // Загрузка упала (например, не было сети) — запускаем её заново
+      if (refsAsync.hasError) ref.invalidate(refsProvider);
+    } else if (refs.contracts.isEmpty) {
+      refsError = 'У контрагента точки нет договора — заказ не оформить';
+    } else if (refs.paymentTypes.isEmpty || priceTypeId == null) {
+      refsError = 'Для маршрута не настроен тип цены или тип оплаты';
+    }
+    if (refsError != null) {
+      setState(() => _localError = refsError);
       return;
     }
     setState(() => _localError = null);
@@ -953,10 +974,10 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
       visitId: widget.visitId,
       deliveryDate: _deliveryDate,
       comment: _commentCtrl.text,
-      warehouseId: warehouseIds.isEmpty ? null : warehouseIds.first,
+      warehouseId: warehouse.warehouseId,
       // Не null: справочники загружены (проверили выше), и build() уже
       // подставил значения по умолчанию
-      priceTypeId: _priceTypeId!,
+      priceTypeId: priceTypeId!,
       paymentTypeId: _paymentTypeId!,
       contractId: _contractId!,
       items: cartState.cartItems
@@ -994,6 +1015,9 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
   Widget build(BuildContext context) {
     final cartState = ref.watch(cartProvider);
     final createState = ref.watch(createOrderProvider);
+    final priceTypeId = ref.watch(
+      catalogProvider(widget.outletId).select((s) => s.priceTypeId),
+    );
     final refsAsync = ref.watch(
       orderCreationRefsProvider(widget.counterpartyId),
     );
@@ -1005,9 +1029,8 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
     final refs = refsAsync.valueOrNull;
     if (refs != null && !_refsInitialized) {
       _refsInitialized = true;
-      _priceTypeId = _defaultRefId(refs.priceTypes);
-      _paymentTypeId = _defaultRefId(refs.paymentTypes);
-      _contractId = _defaultRefId(refs.contracts);
+      _paymentTypeId = refs.defaultPaymentTypeId;
+      _contractId = refs.defaultContractId;
     }
 
     return Scaffold(
@@ -1168,8 +1191,8 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
                 _RefDropdown(
                   label: 'Тип цены',
                   options: refs.priceTypes,
-                  value: _priceTypeId,
-                  onChanged: (v) => setState(() => _priceTypeId = v),
+                  value: priceTypeId,
+                  onChanged: _setPriceType,
                 ),
                 const SizedBox(height: 12),
               ],
@@ -1178,7 +1201,13 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
                   label: 'Договор',
                   options: refs.contracts,
                   value: _contractId,
-                  onChanged: (v) => setState(() => _contractId = v),
+                  onChanged: (v) {
+                    // Другой договор может означать другой тип цены
+                    final before = refs.priceTypeIdFor(_contractId);
+                    final after = refs.priceTypeIdFor(v);
+                    setState(() => _contractId = v);
+                    if (after != before) _setPriceType(after);
+                  },
                 ),
                 const SizedBox(height: 12),
               ],

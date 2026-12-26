@@ -205,11 +205,15 @@ class OrderRefOption {
   final String id;
   final String title;
   final bool isDefault;
+  final String? counterpartyId; // только у договора: чей он
+  final String? priceTypeId; // только у договора: тип цены по договору
 
   const OrderRefOption({
     required this.id,
     required this.title,
     this.isDefault = false,
+    this.counterpartyId,
+    this.priceTypeId,
   });
 
   factory OrderRefOption.fromJson(Map<String, dynamic> json) {
@@ -217,6 +221,8 @@ class OrderRefOption {
       id: json['id'] as String,
       title: json['title'] as String? ?? '',
       isDefault: json['is_default'] as bool? ?? false,
+      counterpartyId: json['counterparty'] as String?,
+      priceTypeId: json['price_type'] as String?,
     );
   }
 }
@@ -231,6 +237,28 @@ class OrderCreationRefs {
     required this.paymentTypes,
     required this.contracts,
   });
+
+  String? get defaultPaymentTypeId => _defaultId(paymentTypes);
+  String? get defaultContractId => _defaultId(contracts);
+
+  // Обычно в маршруте ровно один тип цены по умолчанию — берём его.
+  // Если организация работает по ценам договоров, сервер помечает «по
+  // умолчанию» все типы сразу — тогда решает договор, иначе заказ отклонят
+  String? priceTypeIdFor(String? contractId) {
+    final defaults = priceTypes.where((t) => t.isDefault);
+    if (defaults.length == 1) return defaults.first.id;
+
+    final fromContract = contracts
+        .where((c) => c.id == contractId)
+        .firstOrNull
+        ?.priceTypeId;
+    final known = priceTypes.any((t) => t.id == fromContract);
+    return known ? fromContract : _defaultId(priceTypes);
+  }
+
+  static String? _defaultId(List<OrderRefOption> options) =>
+      (options.where((o) => o.isDefault).firstOrNull ?? options.firstOrNull)
+          ?.id;
 }
 
 // family по counterpartyId — у разных точек разные контрагенты и договоры
@@ -241,10 +269,7 @@ final orderCreationRefsProvider = FutureProvider.autoDispose
       final results = await Future.wait([
         client.dio.get(ApiConstants.routePriceTypes),
         client.dio.get(ApiConstants.routePaymentTypes),
-        client.dio.get(
-          ApiConstants.routeContracts,
-          queryParameters: {'counterparty': counterpartyId},
-        ),
+        client.dio.get(ApiConstants.routeContracts),
       ]);
 
       List<OrderRefOption> parse(int index) => (results[index].data as List)
@@ -254,6 +279,10 @@ final orderCreationRefsProvider = FutureProvider.autoDispose
       return OrderCreationRefs(
         priceTypes: parse(0),
         paymentTypes: parse(1),
-        contracts: parse(2),
+        // Сервер отдаёт договоры всех контрагентов маршрута — оставляем
+        // договоры только этой точки, иначе заказ уйдёт с чужим
+        contracts: parse(
+          2,
+        ).where((c) => c.counterpartyId == counterpartyId).toList(),
       );
     });

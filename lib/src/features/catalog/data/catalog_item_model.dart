@@ -14,27 +14,22 @@ class CatalogItemModel extends CatalogItem {
     super.activityMatchId,
     super.activitySettingId,
     super.activityPrice,
-    super.stock,
-    super.reserved,
+    super.prices,
+    super.stocks,
     super.bonus,
     super.isBonus,
-    super.warehouseId,
   });
 
   factory CatalogItemModel.fromJsonWithPrice(
-    Map<String, dynamic> json,
-    String priceStr, {
-    double quantity = 0,
-    double reserved = 0,
+    Map<String, dynamic> json, {
+    Map<String, double> prices = const {},
+    Map<String, WarehouseStock> stocks = const {},
     String? activityMatchId,
     String? activitySettingId,
     String? activityName,
     String? activityPrice,
     BonusOffer? bonus,
-    String? warehouseId,
   }) {
-    final double price = double.tryParse(priceStr) ?? 0;
-
     String? brandTitle;
     final brand = json['brand'];
     if (brand is Map) {
@@ -54,16 +49,16 @@ class CatalogItemModel extends CatalogItem {
       brand: brandTitle,
       photoUrl: null,
       unit: null,
-      price: price,
+      // Пока тип цены не выбран — любая цена; точную подставит withPriceType
+      price: prices.values.firstOrNull ?? 0,
+      prices: prices,
       priceTypeName: null,
       activityName: activityName,
       activityMatchId: activityMatchId,
       activitySettingId: activitySettingId,
       activityPrice: parsedActivityPrice,
-      stock: quantity,
-      reserved: reserved,
+      stocks: stocks,
       bonus: bonus,
-      warehouseId: warehouseId,
     );
   }
 

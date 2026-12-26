@@ -84,13 +84,16 @@ class CatalogRepositoryImpl implements CatalogRepository {
         }
       }
 
-      // Map: product_match_id → price
-      final priceMap = <String, String>{};
+      // Map: product_match_id → (id типа цены → цена). Сервер отдаёт цены всех
+      // типов маршрута, поэтому хранить одну цену на товар нельзя
+      final pricesMap = <String, Map<String, double>>{};
       for (final p in prices) {
         final price = p as Map<String, dynamic>;
         final id = price['product_match'] as String?;
-        final val = price['price'] as String?;
-        if (id != null && val != null) priceMap[id] = val;
+        final typeId = price['price_type'] as String?;
+        final val = double.tryParse(price['price']?.toString() ?? '');
+        if (id == null || typeId == null || val == null) continue;
+        (pricesMap[id] ??= {})[typeId] = val;
       }
 
       // Map: product_match_id → title (нужно для названия бонусного товара)
@@ -126,25 +129,19 @@ class CatalogRepositoryImpl implements CatalogRepository {
         }
       }
 
-      // Map: product_match_id → {quantity, reserved}
-      final stockMap = <String, Map<String, double>>{};
-      // Map: product_match_id → id склада, на котором физически лежит остаток.
-      // Нужен при оформлении заказа — сервер требует остаток именно на складе заказа,
-      // а не просто где-то в системе (см. check_product_match_inventory на бэкенде).
-      final warehouseByProductMatch = <String, String>{};
+      // Map: product_match_id → (id склада → остаток). Сервер требует остаток
+      // именно на складе заказа (см. check_product_match_inventory на бэкенде),
+      // поэтому помним каждый склад отдельно
+      final stocksMap = <String, Map<String, WarehouseStock>>{};
       for (final inv in inventories) {
         final i = inv as Map<String, dynamic>;
         final id = i['product_match'] as String?;
-        if (id != null) {
-          stockMap[id] = {
-            'quantity': (i['quantity'] as num?)?.toDouble() ?? 0,
-            'reserved': (i['reserved'] as num?)?.toDouble() ?? 0,
-          };
-          final warehouseId = i['warehouse'] as String?;
-          if (warehouseId != null) {
-            warehouseByProductMatch[id] = warehouseId;
-          }
-        }
+        final warehouseId = i['warehouse'] as String?;
+        if (id == null || warehouseId == null) continue;
+        (stocksMap[id] ??= {})[warehouseId] = WarehouseStock(
+          quantity: (i['quantity'] as num?)?.toDouble() ?? 0,
+          reserved: (i['reserved'] as num?)?.toDouble() ?? 0,
+        );
       }
 
       // Фильтр по поиску
@@ -160,8 +157,6 @@ class CatalogRepositoryImpl implements CatalogRepository {
       return matches.map((e) {
         final match = e as Map<String, dynamic>;
         final id = match['id'] as String;
-        final price = priceMap[id] ?? '0';
-        final stock = stockMap[id];
         final activity = activityForProductMatch[id];
 
         String? activityMatchId;
@@ -197,7 +192,7 @@ class CatalogRepositoryImpl implements CatalogRepository {
                   bonusQuantity: bonusQuantity,
                   oneTimePurchase: nPlusM['one_time_purchase'] == true,
                   activitySettingId: nPlusMSettingId,
-                  warehouseId: warehouseByProductMatch[bonusProductMatchId],
+                  stocks: stocksMap[bonusProductMatchId] ?? const {},
                 );
               }
             }
@@ -206,15 +201,13 @@ class CatalogRepositoryImpl implements CatalogRepository {
 
         return CatalogItemModel.fromJsonWithPrice(
           match,
-          price,
-          quantity: stock?['quantity'] ?? 0,
-          reserved: stock?['reserved'] ?? 0,
+          prices: pricesMap[id] ?? const {},
+          stocks: stocksMap[id] ?? const {},
           activityMatchId: activityMatchId,
           activitySettingId: activitySettingId,
           activityName: activityName,
           activityPrice: activityPriceStr,
           bonus: bonus,
-          warehouseId: warehouseByProductMatch[id],
         );
       }).toList();
     } on DioException catch (e) {

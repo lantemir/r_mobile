@@ -216,13 +216,12 @@ class OutletVisitsNotifier extends StateNotifier<OutletVisitsState> {
     state = state.copyWith(isLoading: true);
     try {
       final client = _ref.read(apiClientProvider);
-      final response = await client.dio.get(
-        ApiConstants.routeVisits,
-        queryParameters: {'outlet': outletId},
-      );
+      final response = await client.dio.get(ApiConstants.routeVisits);
 
       final visits = (response.data as List)
           .map((e) => RouteVisitModel.fromJson(e as Map<String, dynamic>))
+          // Сервер отдаёт визиты всего маршрута — оставляем только эту точку
+          .where((visit) => visit.outletId == outletId)
           .toList();
 
       state = state.copyWith(isLoading: false, visits: visits);

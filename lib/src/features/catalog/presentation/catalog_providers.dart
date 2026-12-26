@@ -23,6 +23,7 @@ class CatalogState {
   final List<CatalogItem> items; // все товары
   final List<CatalogItem> filtered; // после поиска
   final String searchQuery;
+  final String? priceTypeId; // выбранный тип цены, null — ещё не известен
 
   const CatalogState({
     this.isLoading = false,
@@ -30,6 +31,7 @@ class CatalogState {
     this.items = const [],
     this.filtered = const [],
     this.searchQuery = '',
+    this.priceTypeId,
   });
 
   CatalogState copyWith({
@@ -38,6 +40,7 @@ class CatalogState {
     List<CatalogItem>? items,
     List<CatalogItem>? filtered,
     String? searchQuery,
+    String? priceTypeId,
     bool clearError = false,
   }) {
     return CatalogState(
@@ -46,6 +49,7 @@ class CatalogState {
       items: items ?? this.items,
       filtered: filtered ?? this.filtered,
       searchQuery: searchQuery ?? this.searchQuery,
+      priceTypeId: priceTypeId ?? this.priceTypeId,
     );
   }
 }
@@ -62,18 +66,33 @@ class CatalogNotifier extends StateNotifier<CatalogState> {
   Future<void> loadItems() async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
-      final items = await _repository.getCatalogItems(outletId: outletId);
-      state = state.copyWith(
-        isLoading: false,
-        items: items,
-        filtered: items, // изначально показываем все
-      );
+      final loaded = await _repository.getCatalogItems(outletId: outletId);
+      if (!mounted) return; // экран закрыли, пока каталог грузился
+      // Тип цены мог стать известен раньше, чем загрузились товары
+      final typeId = state.priceTypeId;
+      final items = typeId == null
+          ? loaded
+          : loaded.map((item) => item.withPriceType(typeId)).toList();
+      state = state.copyWith(isLoading: false, items: items);
+      search(state.searchQuery);
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         error: e.toString().replaceFirst('Exception: ', ''),
       );
     }
+  }
+
+  // Показать весь каталог в ценах другого типа
+  void setPriceType(String priceTypeId) {
+    state = state.copyWith(
+      priceTypeId: priceTypeId,
+      items: state.items
+          .map((item) => item.withPriceType(priceTypeId))
+          .toList(),
+    );
+    search(state.searchQuery); // filtered собираем заново из новых items
   }
 
   // Поиск по названию товара
@@ -186,7 +205,7 @@ class CartNotifier extends StateNotifier<CartState> {
         activityMatchId: triggerItem.activityMatchId,
         activitySettingId: bonus.activitySettingId,
         isBonus: true,
-        warehouseId: bonus.warehouseId,
+        stocks: bonus.stocks,
       ),
       quantity: earned.toDouble(),
     );
@@ -202,6 +221,21 @@ class CartNotifier extends StateNotifier<CartState> {
   void decrement(CatalogItem item) {
     final current = state.quantityOf(item.id);
     setQuantity(item, current - 1);
+  }
+
+  // Пересчитать корзину в ценах другого типа
+  void setPriceType(String priceTypeId) {
+    state = CartState(
+      items: state.items.map(
+        (key, ci) => MapEntry(
+          key,
+          CartItem(
+            item: ci.item.withPriceType(priceTypeId),
+            quantity: ci.quantity,
+          ),
+        ),
+      ),
+    );
   }
 
   // Очистить корзину
