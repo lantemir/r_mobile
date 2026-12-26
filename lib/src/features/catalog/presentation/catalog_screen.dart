@@ -948,14 +948,17 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
 
     final params = CreateOrderParams(
       outletId: widget.outletId,
+      outletName: widget.outletName,
       counterpartyId: widget.counterpartyId,
       visitId: widget.visitId,
       deliveryDate: _deliveryDate,
       comment: _commentCtrl.text,
       warehouseId: warehouseIds.isEmpty ? null : warehouseIds.first,
-      priceTypeId: _priceTypeId,
-      paymentTypeId: _paymentTypeId,
-      contractId: _contractId,
+      // Не null: справочники загружены (проверили выше), и build() уже
+      // подставил значения по умолчанию
+      priceTypeId: _priceTypeId!,
+      paymentTypeId: _paymentTypeId!,
+      contractId: _contractId!,
       items: cartState.cartItems
           .map(
             (ci) => CreateOrderItemParams(
@@ -974,10 +977,9 @@ class _OrderConfirmScreenState extends ConsumerState<_OrderConfirmScreen> {
 
     if (success) {
       ref.read(cartProvider.notifier).clear();
-      final order = ref.read(createOrderProvider).createdOrder;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Заказ создан! ${order?.code ?? ''}'),
+        const SnackBar(
+          content: Text('Заказ сохранён. Отправится после завершения визита'),
           backgroundColor: Colors.green,
         ),
       );

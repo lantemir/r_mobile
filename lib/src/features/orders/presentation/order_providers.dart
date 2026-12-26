@@ -2,8 +2,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:r_mobile/src/features/orders/domain/create_order_params.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
 import '../../../features/auth/presentation/auth_providers.dart';
+import '../../sync/domain/outbox_item.dart';
+import '../../sync/presentation/outbox_providers.dart';
 import '../data/order_repository_impl.dart';
 import '../domain/order.dart';
 import '../domain/order_repository.dart';
@@ -140,74 +143,62 @@ final ordersProvider = StateNotifierProvider<OrdersNotifier, OrdersState>((
 class CreateOrderState {
   final bool isCreating;
   final String? error;
-  final Order? createdOrder;
 
-  const CreateOrderState({
-    this.isCreating = false,
-    this.error,
-    this.createdOrder,
-  });
-
-  CreateOrderState copyWith({
-    bool? isCreating,
-    String? error,
-    Order? createdOrder,
-    bool clearError = false,
-  }) {
-    return CreateOrderState(
-      isCreating: isCreating ?? this.isCreating,
-      error: clearError ? null : error ?? this.error,
-      createdOrder: createdOrder ?? this.createdOrder,
-    );
-  }
+  const CreateOrderState({this.isCreating = false, this.error});
 }
 
 class CreateOrderNotifier extends StateNotifier<CreateOrderState> {
   final OrderRepository _repository;
+  final OutboxNotifier _outbox;
 
-  CreateOrderNotifier(this._repository) : super(const CreateOrderState());
+  CreateOrderNotifier(this._repository, this._outbox)
+    : super(const CreateOrderState());
 
+  // true — заказ сохранён на телефоне. На сервер он уйдёт вслед за визитом
   Future<bool> create(CreateOrderParams params) async {
-    state = state.copyWith(isCreating: true, clearError: true);
+    state = const CreateOrderState(isCreating: true);
 
     try {
-      final order = await _repository.createOrder(params);
-      if (!mounted) return true;
-      state = state.copyWith(isCreating: false, createdOrder: order);
+      final payload = await _repository.buildOrder(params);
+      await _outbox.add(
+        OutboxItem(
+          id: payload['id'] as String,
+          type: OutboxType.order,
+          visitId: params.visitId,
+          title: params.outletName,
+          createdAt: DateTime.now().toUtc(),
+          payload: payload,
+        ),
+      );
+      if (mounted) state = const CreateOrderState();
       return true;
     } on DioException catch (e) {
-      if (!mounted) return false;
-      state = state.copyWith(
-        isCreating: false,
-        error: e.response?.data.toString() ?? e.message,
-      );
+      if (mounted) state = CreateOrderState(error: ApiClient.parseError(e));
       return false;
     } catch (e) {
-      if (!mounted) return false;
-      state = state.copyWith(
-        isCreating: false,
-        error: e.toString().replaceFirst('Exception: ', ''),
-      );
+      if (mounted) {
+        state = CreateOrderState(
+          error: e.toString().replaceFirst('Exception: ', ''),
+        );
+      }
       return false;
     }
-  }
-
-  void reset() {
-    state = const CreateOrderState();
   }
 }
 
 final createOrderProvider =
     StateNotifierProvider<CreateOrderNotifier, CreateOrderState>((ref) {
       ref.watch(isLoggedInProvider); // смена пользователя — данные с нуля
-      return CreateOrderNotifier(ref.read(orderRepositoryProvider));
+      return CreateOrderNotifier(
+        ref.read(orderRepositoryProvider),
+        ref.watch(outboxProvider.notifier),
+      );
     });
 
 // ─────────────────────────────────────────
 // 5. Справочники для экрана подтверждения заказа
 // (тип цены / договор / тип оплаты) — нужны только когда у контрагента
-// или маршрута их больше одного, иначе OrderRepositoryImpl сам подставит
-// значение по умолчанию
+// или маршрута их больше одного, иначе экран сам подставит единственный
 // ─────────────────────────────────────────
 
 class OrderRefOption {

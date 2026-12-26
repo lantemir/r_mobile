@@ -18,6 +18,9 @@ class OutboxItem {
 
   final DateTime createdAt;
 
+  // Название точки — показать агенту, о каком документе речь
+  final String title;
+
   // Причина отказа сервера. null — документ ждёт отправки
   final String? rejection;
 
@@ -31,6 +34,7 @@ class OutboxItem {
     required this.visitId,
     required this.payload,
     required this.createdAt,
+    this.title = '',
     this.rejection,
     this.isOpen = false,
   });

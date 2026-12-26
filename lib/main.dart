@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'src/app/router/app_router.dart';
+import 'src/features/sync/presentation/outbox_providers.dart';
 
 void main() async {
   // Нужно вызвать до любого async кода
@@ -18,12 +19,40 @@ void main() async {
   );
 }
 
-// ConsumerWidget — виджет который умеет читать провайдеры
-class RmtApp extends ConsumerWidget {
+// ConsumerStatefulWidget — виджет, который умеет читать провайдеры
+// и хранить своё состояние (здесь — слушателя жизни приложения)
+class RmtApp extends ConsumerStatefulWidget {
   const RmtApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RmtApp> createState() => _RmtAppState();
+}
+
+class _RmtAppState extends ConsumerState<RmtApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // Приложение развернули — пробуем отправить сразу, не дожидаясь таймера:
+    // в свёрнутом приложении Android таймеры останавливает
+    _lifecycle = AppLifecycleListener(
+      onResume: () => ref.read(outboxProvider.notifier).send(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Провайдеры ленивые: пока никто не слушает, очередь не создана и ничего
+    // не отправляет. Слушаем здесь — она живёт, пока живёт приложение
+    ref.listen(outboxProvider, (_, _) {});
+
     // Получаем роутер из провайдера
     final router = ref.watch(appRouterProvider);
 

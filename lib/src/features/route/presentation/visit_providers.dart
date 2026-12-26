@@ -2,20 +2,19 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:r_mobile/src/core/network/api_client.dart';
 
+import '../../../core/location/location_service.dart';
 import '../../../core/network/api_constants.dart';
 import '../../../features/auth/presentation/auth_providers.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/route_visit_model.dart';
 import '../domain/route_visit.dart';
+import '../../sync/domain/outbox_item.dart';
+import '../../sync/presentation/outbox_providers.dart';
 
-// Состояние визита — от создания до завершения.
-// ВАЖНО: завершение визита (isEnded/endedAt) сейчас чисто локальное —
-// бэкенд route/visits/ умеет только создавать визит, обновлять (PATCH)
-// пока нельзя, поэтому started/ended на сервере как были равны друг другу
-// на старте визита, так и остаются. Реальная длительность в "Истории
-// визитов" появится только когда на бэкенде добавят эндпоинт обновления.
+// Состояние визита на экране точки. Сам визит лежит в очереди отправки
+// (outbox): начали — открытая запись, завершили — закрытая, и она уходит
+// на сервер. Поэтому визит не теряется, если закрыть экран или приложение.
 class VisitState {
   final bool isLoading;
   final String? error;
@@ -65,98 +64,119 @@ class VisitState {
 
 class VisitNotifier extends StateNotifier<VisitState> {
   final Ref _ref;
+  final String _outletId;
 
-  VisitNotifier(this._ref) : super(const VisitState());
+  // Пока не проверили, нет ли уже начатого визита, кнопка заблокирована
+  VisitNotifier(this._ref, this._outletId)
+    : super(const VisitState(isLoading: true)) {
+    _restore();
+  }
 
+  OutboxNotifier get _outbox => _ref.read(outboxProvider.notifier);
+
+  // Экран открыли заново — подхватываем визит, начатый в этой точке
+  Future<void> _restore() async {
+    try {
+      final visit = await _outbox.openVisit();
+      if (!mounted) return;
+      state = visit == null || visit.payload['outlet'] != _outletId
+          ? const VisitState()
+          : VisitState(
+              isSuccess: true,
+              visitId: visit.id,
+              startedAt: DateTime.parse(visit.payload['started'] as String),
+            );
+    } catch (e) {
+      if (mounted) state = VisitState(error: _message(e));
+    }
+  }
+
+  // Начать визит: сохраняем на телефон, интернет не нужен
   Future<bool> startVisit({
-    required String outletId,
+    required String outletName,
     required int plannedOrder,
   }) async {
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      final client = _ref.read(apiClientProvider);
-      final now = DateTime.now().toUtc().toIso8601String();
+      final other = await _outbox.openVisit();
+      if (other != null) {
+        throw Exception('Сначала завершите визит: ${other.title}');
+      }
 
-      // Генерируем UUID для id
+      // Без координат сервер визит не примет. Говорим об этом сразу, а не
+      // после завершения, когда агент уже ушёл из точки
+      final location = await _ref.read(locationServiceProvider).current();
+      // Агент закрыл экран, пока искали координаты, — визит не начинаем
+      if (!mounted) return false;
+
+      final started = DateTime.now().toUtc();
       final id = const Uuid().v4();
-
-      // Получаем геолокацию
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-
-      Position? position;
-      if (permission == LocationPermission.whileInUse ||
-          permission == LocationPermission.always) {
-        position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
-        );
-      }
-
-      final response = await client.dio.post(
-        ApiConstants.routeVisits,
-        data: {
-          'id': id,
-          'outlet': outletId,
-          'started': now,
-          'ended': now, // пока равно started
-          'status': 'MERCHANDISING_ACCEPTED',
-          'created': now,
-          'planned_order': plannedOrder,
-          // GeoJSON формат — Django ожидает именно так
-          if (position != null)
+      await _outbox.add(
+        OutboxItem(
+          id: id,
+          type: OutboxType.visit,
+          visitId: id,
+          title: outletName,
+          createdAt: started,
+          isOpen: true,
+          payload: {
+            'id': id,
+            'outlet': _outletId,
+            'created': started.toIso8601String(),
+            'started': started.toIso8601String(),
+            // 'ended' добавит endVisit()
+            'status': 'MERCHANDISING_ACCEPTED',
+            'planned_order': plannedOrder,
+            // GeoJSON формат — Django ожидает именно так
             'location': {
               'type': 'Point',
-              'coordinates': [
-                position.longitude, // longitude первый!
-                position.latitude,
-              ],
+              // longitude первый!
+              'coordinates': [location.longitude, location.latitude],
             },
-        },
+          },
+        ),
       );
-
-      final visitId = response.data['id'] as String;
-      state = state.copyWith(
-        isLoading: false,
-        isSuccess: true,
-        visitId: visitId,
-        startedAt: DateTime.now(),
-      );
+      if (!mounted) return true;
+      state = VisitState(isSuccess: true, visitId: id, startedAt: started);
       return true;
-    } on DioException catch (e) {
-      final data = e.response?.data;
-      String message = 'Ошибка создания визита';
-      if (data is Map) {
-        final errors = data.entries
-            .map((e) => '${e.key}: ${e.value}')
-            .join('\n');
-        message = errors;
-      }
-      state = state.copyWith(isLoading: false, error: message);
-      return false;
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      if (mounted) state = state.copyWith(isLoading: false, error: _message(e));
       return false;
     }
   }
 
-  // Завершить визит — ПОКА чисто локально: останавливает таймер на экране
-  // и запоминает итоговую длительность в памяти приложения.
-  // route/visits/ на бэкенде умеет только создавать визит (POST), обновлять
-  // существующий (PATCH ended/status) пока нельзя — поэтому started/ended
-  // на сервере остаются равны друг другу, как их отправил startVisit().
-  // Как только на бэкенде появится эндпоинт обновления — здесь будет
-  // реальный запрос, и длительность станет видна и в "Истории визитов".
-  void endVisit() {
-    if (state.visitId == null) return;
-    state = state.copyWith(isEnded: true, endedAt: DateTime.now());
+  // Завершить визит: дописываем время окончания и отдаём в отправку.
+  // Запись с тем же id заменяет открытую
+  Future<void> endVisit() async {
+    try {
+      final visit = await _outbox.openVisit();
+      if (!mounted) return;
+      if (visit == null || visit.id != state.visitId) {
+        throw Exception('Визит не найден на телефоне.');
+      }
+
+      // Часы могли перевести назад, а сервер не примет ended раньше started
+      final now = DateTime.now().toUtc();
+      final ended = now.isBefore(visit.createdAt) ? visit.createdAt : now;
+      await _outbox.add(
+        OutboxItem(
+          id: visit.id,
+          type: visit.type,
+          visitId: visit.visitId,
+          title: visit.title,
+          createdAt: visit.createdAt,
+          payload: {...visit.payload, 'ended': ended.toIso8601String()},
+        ),
+      );
+      if (!mounted) return;
+      state = state.copyWith(isEnded: true, endedAt: ended, clearError: true);
+    } catch (e) {
+      if (mounted) state = state.copyWith(error: _message(e));
+    }
   }
 
-  void reset() {
-    state = const VisitState();
-  }
+  String _message(Object e) => e.toString().replaceFirst('Exception: ', '');
 }
 
 class OutletVisitsState {
@@ -218,7 +238,8 @@ final outletVisitsProvider = StateNotifierProvider.autoDispose
       (ref, outletId) => OutletVisitsNotifier(ref, outletId),
     );
 
-final visitProvider =
-    StateNotifierProvider.autoDispose<VisitNotifier, VisitState>((ref) {
-      return VisitNotifier(ref);
-    });
+// family по id точки — визит показываем только в той точке, где он начат
+final visitProvider = StateNotifierProvider.autoDispose
+    .family<VisitNotifier, VisitState, String>(
+      (ref, outletId) => VisitNotifier(ref, outletId),
+    );

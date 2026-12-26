@@ -53,6 +53,13 @@ class OutboxNotifier extends StateNotifier<OutboxState> {
     unawaited(send());
   }
 
+  // Начатый, но не завершённый визит. Читаем с диска, а не из state:
+  // сразу после запуска приложения state может быть ещё пуст
+  Future<OutboxItem?> openVisit() async {
+    final items = await _repository?.getAll() ?? const <OutboxItem>[];
+    return items.where((item) => item.isOpen).firstOrNull;
+  }
+
   // Вернуть отклонённый документ в очередь и отправить
   Future<void> retry(String id) async {
     await _repository?.retry(id);
@@ -105,9 +112,13 @@ class OutboxNotifier extends StateNotifier<OutboxState> {
       _pause = firstPause;
       return;
     }
-    _timer = Timer(_pause, send);
-    final doubled = _pause * 2;
-    _pause = doubled > maxPause ? maxPause : doubled;
+    // Удваиваем, только когда пауза прошла целиком. Иначе восемь заказов без
+    // сети подряд сразу растянули бы её до 15 минут
+    _timer = Timer(_pause, () {
+      final doubled = _pause * 2;
+      _pause = doubled > maxPause ? maxPause : doubled;
+      send();
+    });
   }
 
   @override

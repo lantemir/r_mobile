@@ -47,7 +47,8 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final visitState = ref.watch(visitProvider);
+    final provider = visitProvider(widget.outlet.id);
+    final visitState = ref.watch(provider);
 
     // Пока визит идёт (начат, но не завершён) — обновляем экран раз в минуту
     if (visitState.isSuccess && !visitState.isEnded && _ticker == null) {
@@ -56,20 +57,12 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
       });
     }
 
-    ref.listen(visitProvider, (_, next) {
+    ref.listen(provider, (_, next) {
       if (next.error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(next.error!),
             backgroundColor: colorScheme.error,
-          ),
-        );
-      }
-      if (next.isSuccess && next.startedAt != null && !next.isEnded) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Визит начат успешно!'),
-            backgroundColor: Colors.green,
           ),
         );
       }
@@ -236,12 +229,21 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
                 onPressed: visitState.isLoading || visitState.isSuccess
                     ? null
                     : () async {
-                        await ref
-                            .read(visitProvider.notifier)
+                        final started = await ref
+                            .read(provider.notifier)
                             .startVisit(
-                              outletId: widget.outlet.id,
+                              outletName: widget.outlet.name,
                               plannedOrder: widget.plannedOrder,
                             );
+                        // Здесь, а не в listen: при возврате на экран визит
+                        // восстанавливается, и «начат» было бы неправдой
+                        if (!started || !context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Визит начат'),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
                       },
                 icon: visitState.isLoading
                     ? const SizedBox(
@@ -277,7 +279,9 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
               ),
             ),
 
-            if (visitState.isSuccess && visitState.visitId != null) ...[
+            // После завершения визит уже уходит на сервер — новые заказы
+            // к нему не добавляем
+            if (visitState.isSuccess && !visitState.isEnded) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -348,18 +352,16 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
     );
   }
 
-  // Подтверждение перед завершением визита. Пока без выбора статуса/причины —
-  // это уходит только в локальное состояние экрана, не на сервер (см.
-  // комментарий у VisitNotifier.endVisit), так что собирать доп. данные,
-  // которые всё равно никуда не сохранятся, было бы нечестно по отношению
-  // к пользователю
+  // Подтверждение перед завершением визита: после него визит с заказами
+  // уходит на сервер, и изменить его уже нельзя
   void _confirmEndVisit(BuildContext context) {
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Завершить визит?'),
         content: const Text(
-          'Приложение зафиксирует, сколько времени вы провели на точке.',
+          'Визит и его заказы отправятся на сервер. '
+          'Добавить заказ в этот визит будет нельзя.',
         ),
         actions: [
           TextButton(
@@ -369,7 +371,9 @@ class _OutletDetailScreenState extends ConsumerState<OutletDetailScreen> {
           FilledButton(
             onPressed: () {
               Navigator.pop(dialogContext);
-              ref.read(visitProvider.notifier).endVisit();
+              ref
+                  .read(visitProvider(widget.outlet.id).notifier)
+                  .endVisit();
             },
             child: const Text('Завершить'),
           ),

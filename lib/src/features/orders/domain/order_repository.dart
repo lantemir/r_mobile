@@ -21,6 +21,6 @@ abstract class OrderRepository {
   // Сохранить в кэш
   Future<void> cacheOrders(List<Order> orders);
 
-  // Создать новый заказ с товарами из корзины
-  Future<Order> createOrder(CreateOrderParams params);
+  // Собрать тело запроса нового заказа. Отправит его очередь (outbox)
+  Future<Map<String, dynamic>> buildOrder(CreateOrderParams params);
 }

@@ -14,6 +14,7 @@ class CreateOrderItemParams {
 
 class CreateOrderParams {
   final String outletId;
+  final String outletName; // для списка неотправленных документов
   final String counterpartyId;
   final String visitId;
   final DateTime deliveryDate;
@@ -26,21 +27,21 @@ class CreateOrderParams {
 
   // Тип цены / договор / тип оплаты — выбираются на экране подтверждения
   // заказа (см. orderCreationRefsProvider), если у контрагента их несколько.
-  // Если null — репозиторий сам подставит значение по умолчанию.
-  final String? priceTypeId;
-  final String? contractId;
-  final String? paymentTypeId;
+  final String priceTypeId;
+  final String contractId;
+  final String paymentTypeId;
 
   const CreateOrderParams({
     required this.outletId,
+    required this.outletName,
     required this.counterpartyId,
     required this.visitId,
     required this.deliveryDate,
     required this.comment,
     required this.items,
     this.warehouseId,
-    this.priceTypeId,
-    this.contractId,
-    this.paymentTypeId,
+    required this.priceTypeId,
+    required this.contractId,
+    required this.paymentTypeId,
   });
 }

@@ -83,110 +83,48 @@ class OrderRepositoryImpl implements OrderRepository {
   }
 
   @override
-  Future<Order> createOrder(CreateOrderParams params) async {
-    // Загружаем справочники + договоры контрагента параллельно
-    final results = await Future.wait([
-      _client.dio.get(ApiConstants.routePriceTypes),
-      _client.dio.get(ApiConstants.routeWarehouses),
-      _client.dio.get(ApiConstants.routePaymentTypes),
-      _client.dio.get(
-        ApiConstants.routeContracts,
-        queryParameters: {'counterparty': params.counterpartyId},
-      ),
-    ]);
-
-    final priceTypes = results[0].data as List;
-    final warehouses = results[1].data as List;
-    final paymentTypes = results[2].data as List;
-    final contracts = results[3].data as List;
-
-    if (priceTypes.isEmpty) {
-      throw Exception('Нет доступных типов цен');
-    }
-    if (warehouses.isEmpty) {
-      throw Exception('Нет доступных складов');
-    }
-    if (paymentTypes.isEmpty) {
-      throw Exception('Нет доступных типов оплаты');
-    }
-    if (contracts.isEmpty) {
-      throw Exception('У контрагента нет договоров');
-    }
-
-    // Склад: берём тот, где реально есть остатки товаров корзины (params.warehouseId,
-    // посчитан на экране из CatalogItem.warehouseId). Если он неизвестен — как раньше,
-    // первый склад маршрута; это может привести к ошибке остатков на сервере,
-    // но лучше так, чем блокировать заказ, если остатки просто не удалось определить.
-    final resolvedWarehouseId =
-        params.warehouseId ?? (warehouses[0] as Map)['id'] as String;
-
-    // Тип цены / договор выбирает пользователь на экране подтверждения, когда
-    // вариантов несколько (см. orderCreationRefsProvider); если он этого не
-    // сделал (или вариант один) — берём отмеченный на бэкенде как is_default,
-    // а если такого нет — первый попавшийся. Тип оплаты is_default не имеет,
-    // список уже приходит отсортированным (payments.PaymentType — ordered model).
-    final resolvedPriceTypeId =
-        params.priceTypeId ?? _pickDefault(priceTypes)['id'] as String;
-    final resolvedContractId =
-        params.contractId ?? _pickDefault(contracts)['id'] as String;
-    final resolvedPaymentTypeId =
-        params.paymentTypeId ?? (paymentTypes[0] as Map)['id'] as String;
-
+  Future<Map<String, dynamic>> buildOrder(CreateOrderParams params) async {
     const uuid = Uuid();
+    final now = DateTime.now().toUtc().toIso8601String();
 
-    final response = await _client.dio.post(
-      ApiConstants.routeOrders,
-      data: {
-        'id': uuid.v4(),
-        'outlet': params.outletId,
-        'counterparty': params.counterpartyId,
-        'contract': resolvedContractId,
-        'price_type': resolvedPriceTypeId,
-        'warehouse': resolvedWarehouseId,
-        'payment_type': resolvedPaymentTypeId,
-        'visit': params.visitId,
-        'order_type': 'REGULAR_ORDER',
-        'delivery_date': params.deliveryDate.toIso8601String().substring(0, 10),
-        'comment': params.comment,
-        'by_phone': false,
-        'created': DateTime.now().toUtc().toIso8601String(),
-        'contents': params.items
-            .map(
-              (item) => {
-                'id': uuid.v4(),
-                'product_match': item.productMatchId,
-                'quantity': item.quantity.toString(),
-                'created': DateTime.now().toUtc().toIso8601String(),
-                // Передаём акцию, только если она есть у позиции
-                if (item.activityMatchId != null)
-                  'activity_match': item.activityMatchId,
-                if (item.activitySettingId != null)
-                  'activity_setting': item.activitySettingId,
-              },
-            )
-            .toList(),
-      },
-    );
+    return {
+      'id': uuid.v4(),
+      'outlet': params.outletId,
+      'counterparty': params.counterpartyId,
+      'contract': params.contractId,
+      'price_type': params.priceTypeId,
+      'warehouse': params.warehouseId ?? await _firstWarehouseId(),
+      'payment_type': params.paymentTypeId,
+      'visit': params.visitId,
+      'order_type': 'REGULAR_ORDER',
+      'delivery_date': params.deliveryDate.toIso8601String().substring(0, 10),
+      'comment': params.comment,
+      'by_phone': false,
+      'created': now,
+      'contents': [
+        for (final item in params.items)
+          {
+            'id': uuid.v4(),
+            'product_match': item.productMatchId,
+            'quantity': item.quantity.toString(),
+            'created': now,
+            // Передаём акцию, только если она есть у позиции
+            if (item.activityMatchId != null)
+              'activity_match': item.activityMatchId,
+            if (item.activitySettingId != null)
+              'activity_setting': item.activitySettingId,
+          },
+      ],
+    };
+  }
 
-    final data = response.data as Map<String, dynamic>;
-
-    // route/orders/ возвращает outlet как строку-ID (не вложенный объект),
-    // поэтому строим минимальный Order вручную, без OrderModel.fromJson,
-    // чтобы не ловить несовпадение форматов между эндпоинтами
-    return Order(
-      id: data['id'] as String,
-      code: data['code'] as String?,
-      status: data['status'] as String? ?? 'NEW',
-      statusDisplay: data['status_display'] as String? ?? '',
-      orderType: data['order_type'] as String? ?? '',
-      orderTypeDisplay: data['order_type_display'] as String? ?? '',
-      total: data['total']?.toString(),
-      outletName: null, // здесь недоступно — outlet приходит как id
-      deliveryDate: data['delivery_date'] as String?,
-      documentStatusDisplay: data['document_status_display'] as String?,
-      created: data['created'] as String? ?? '',
-      byPhone: data['by_phone'] as bool? ?? false,
-    );
+  // Склад по остаткам корзины определить не удалось — берём первый склад
+  // маршрута. Это единственный случай, когда для заказа нужна сеть
+  Future<String> _firstWarehouseId() async {
+    final response = await _client.dio.get(ApiConstants.routeWarehouses);
+    final warehouses = response.data as List;
+    if (warehouses.isEmpty) throw Exception('Нет доступных складов');
+    return (warehouses.first as Map)['id'] as String;
   }
 
   // Извлекаем cursor из полного URL
@@ -213,15 +151,5 @@ class OrderRepositoryImpl implements OrderRepository {
       if (order.documentStatusDisplay != null)
         'document_status_display=${order.documentStatusDisplay}',
     ].join('&');
-  }
-
-  // Из списка справочника (price-types / contracts) берём отмеченный
-  // is_default=true, а если такого нет — первый элемент
-  Map<String, dynamic> _pickDefault(List items) {
-    for (final item in items) {
-      final map = item as Map;
-      if (map['is_default'] == true) return map.cast<String, dynamic>();
-    }
-    return (items.first as Map).cast<String, dynamic>();
   }
 }

@@ -8,6 +8,7 @@ class OutboxItemModel {
     'visit_id': item.visitId,
     'payload': item.payload,
     'created_at': item.createdAt.toUtc().toIso8601String(),
+    'title': item.title,
     'rejection': item.rejection,
     'is_open': item.isOpen,
   };
@@ -18,6 +19,7 @@ class OutboxItemModel {
     visitId: json['visit_id'] as String,
     payload: json['payload'] as Map<String, dynamic>,
     createdAt: DateTime.parse(json['created_at'] as String),
+    title: json['title'] as String? ?? '',
     rejection: json['rejection'] as String?,
     isOpen: json['is_open'] as bool? ?? false,
   );
