@@ -3,13 +3,14 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
+import '../../../core/storage/local_cache.dart';
 import '../domain/task.dart';
 import '../domain/task_repository.dart';
 import 'task_model.dart';
 
 class TaskRepositoryImpl implements TaskRepository {
   final ApiClient _client;
-  static const _cacheBoxName = 'tasks_cache';
+  static const _cacheBoxName = LocalCache.tasksBox;
 
   TaskRepositoryImpl(this._client);
 

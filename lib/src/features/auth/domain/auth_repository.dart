@@ -1,5 +1,11 @@
 import 'user.dart';
 
+// Сервер не принял токен (401) — единственная причина разлогинить
+// пользователя при запуске. Отсутствие сети такой причиной не является
+class SessionExpiredException implements Exception {
+  const SessionExpiredException();
+}
+
 // Абстрактный класс — только описание, без реализации
 // Слой data/ будет реализовывать этот контракт
 
@@ -10,6 +16,10 @@ abstract class AuthRepository {
   // выключена (ApiConstants.tenantApiBaseUrl пуст) — ничего не делает.
   // Бросает исключение, если бренд не найден или отключён.
   Future<void> resolveTenant(String domain);
+
+  // Вернуться на сервер из сборки (BASE_URL) — для логина без "@бренд",
+  // если до этого в приложении входили на сервер другого бренда
+  void useDefaultServer();
 
   // Запросить одноразовый код (OTP) для торгового агента
   // POST /api/v1/accounts/login/code/ — Django генерирует код и кладёт в кэш
@@ -22,12 +32,17 @@ abstract class AuthRepository {
 
   // Получить данные текущего пользователя
   // GET /api/v1/accounts/users/me/
+  // Бросает SessionExpiredException, если токен больше не действует
   Future<User> getMe();
 
-  // Выйти из аккаунта — удалить токен с устройства
+  // Сохранить профиль на устройстве и прочитать его без сети
+  Future<void> saveUser(User user);
+  Future<User?> getSavedUser();
+
+  // Выйти из аккаунта — удалить токен, адрес сервера и профиль с устройства
   Future<void> logout();
 
-  // Проверить — есть ли сохранённый токен
-  // Используется при запуске приложения
-  Future<bool> isLoggedIn();
+  // Восстановить прошлый вход при запуске приложения: true — токен есть,
+  // и ApiClient уже настроен на сервер, где этот токен получен
+  Future<bool> restoreSession();
 }

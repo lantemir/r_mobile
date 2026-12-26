@@ -92,6 +92,7 @@ class RouteNotifier extends StateNotifier<RouteState> {
         _repository.getRouteDays(), // запрос 2
         _repository.getRouteOutlets(), // запрос 3
       ]);
+      if (!mounted) return;
 
       state = state.copyWith(
         isLoading: false,
@@ -100,6 +101,7 @@ class RouteNotifier extends StateNotifier<RouteState> {
         outlets: results[2] as List<RouteOutlet>,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         error: e.toString().replaceFirst('Exception: ', ''),
@@ -109,5 +111,6 @@ class RouteNotifier extends StateNotifier<RouteState> {
 }
 
 final routeProvider = StateNotifierProvider<RouteNotifier, RouteState>((ref) {
+  ref.watch(isLoggedInProvider); // смена пользователя — данные с нуля
   return RouteNotifier(ref.read(routeRepositoryProvider));
 });

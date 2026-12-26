@@ -77,6 +77,7 @@ class TasksNotifier extends StateNotifier<TasksState> {
 
     try {
       final result = await _repository.getTasks();
+      if (!mounted) return;
 
       state = state.copyWith(
         isLoading: false,
@@ -88,6 +89,7 @@ class TasksNotifier extends StateNotifier<TasksState> {
     } catch (e) {
       // Пробуем загрузить кэш
       final cached = await _repository.getCachedTasks();
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         tasks: cached,
@@ -106,6 +108,7 @@ class TasksNotifier extends StateNotifier<TasksState> {
 
     try {
       final result = await _repository.getTasks(cursor: state.nextCursor);
+      if (!mounted) return;
 
       state = state.copyWith(
         isLoadingMore: false,
@@ -114,6 +117,7 @@ class TasksNotifier extends StateNotifier<TasksState> {
         nextCursor: result.next,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }
@@ -121,5 +125,6 @@ class TasksNotifier extends StateNotifier<TasksState> {
 
 // Финальный провайдер
 final tasksProvider = StateNotifierProvider<TasksNotifier, TasksState>((ref) {
+  ref.watch(isLoggedInProvider); // смена пользователя — данные с нуля
   return TasksNotifier(ref.read(taskRepositoryProvider));
 });

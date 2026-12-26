@@ -73,6 +73,10 @@ class AuthState {
 class AuthNotifier extends StateNotifier<AuthState> {
   final AuthRepository _repository;
 
+  // Номер текущей сессии: растёт при каждом входе и выходе. По нему
+  // запоздавший ответ users/me/ от прошлой сессии можно узнать и отбросить
+  int _session = 0;
+
   AuthNotifier(this._repository) : super(const AuthState()) {
     // При создании сразу проверяем — есть ли токен
     // Это нужно чтобы не показывать логин если уже залогинен
@@ -81,16 +85,30 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   // Проверка при запуске приложения
   Future<void> _checkAuth() async {
-    final loggedIn = await _repository.isLoggedIn();
-    if (loggedIn) {
-      try {
-        final user = await _repository.getMe();
-        state = state.copyWith(isLoggedIn: true, user: user);
-      } catch (_) {
-        // Токен есть но устарел — удаляем
-        await _repository.logout();
-        state = state.copyWith(isLoggedIn: false);
-      }
+    final session = _session;
+    // true, если за время await пользователь успел войти или выйти сам
+    bool isStale() => !mounted || session != _session;
+
+    if (!await _repository.restoreSession()) return;
+    final savedUser = await _repository.getSavedUser();
+    if (isStale()) return;
+
+    // Токен есть — пускаем сразу, с сохранённым профилем. Ждать сервер
+    // нельзя: без сети агент смотрел бы на экран логина до таймаута
+    state = state.copyWith(isLoggedIn: true, user: savedUser);
+
+    try {
+      // Уже в фоне проверяем токен и обновляем профиль
+      final user = await _repository.getMe();
+      if (isStale()) return;
+      state = state.copyWith(user: user);
+      await _repository.saveUser(user);
+    } on SessionExpiredException {
+      // Сервер отверг токен — вот теперь действительно выходим
+      if (isStale()) return;
+      await logout();
+    } catch (_) {
+      // Нет сети или сервер недоступен — остаёмся в приложении
     }
   }
 
@@ -101,7 +119,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
   // логин уходит как есть (локальная сборка против одного бэкенда).
   Future<String> _resolveTenantIfNeeded(String username) async {
     final atIndex = username.indexOf('@');
-    if (atIndex == -1) return username;
+    if (atIndex == -1) {
+      _repository.useDefaultServer();
+      return username;
+    }
 
     final localPart = username.substring(0, atIndex);
     final rawDomain = username.substring(atIndex + 1);
@@ -134,6 +155,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   // Войти
   Future<bool> login(String username, String password) async {
+    _session++;
     // Показываем лоадер, убираем старую ошибку
     state = state.copyWith(isLoading: true, clearError: true);
 
@@ -141,9 +163,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final resolvedUsername = await _resolveTenantIfNeeded(username);
       await _repository.login(username: resolvedUsername, password: password);
       final user = await _repository.getMe();
+      await _repository.saveUser(user);
       state = state.copyWith(isLoading: false, isLoggedIn: true, user: user);
       return true; //успех
+    } on SessionExpiredException {
+      await _repository.logout();
+      state = state.copyWith(
+        isLoading: false,
+        error: 'Сервер не принял вход. Попробуйте ещё раз.',
+      );
+      return false;
     } catch (e) {
+      // Токен мог уже сохраниться (вход прошёл, а профиль не загрузился) —
+      // убираем его, иначе после перезапуска вход «случился» бы сам
+      await _repository.logout();
       state = state.copyWith(
         isLoading: false,
         error: e.toString().replaceFirst('Exception: ', ''),
@@ -154,10 +187,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   // Выйти
   Future<void> logout() async {
+    _session++;
     await _repository.logout();
     state = const AuthState(); // сбрасываем всё состояние
   }
 }
+
+// Для провайдеров, которые хранят данные пользователя: ref.watch на этот
+// провайдер пересоздаёт их при входе и выходе, то есть с пустым состоянием
+final isLoggedInProvider = Provider<bool>(
+  (ref) => ref.watch(authProvider.select((s) => s.isLoggedIn)),
+);
 
 // Финальный провайдер — его используют экраны
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {

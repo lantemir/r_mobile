@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
+import '../../../core/storage/local_cache.dart';
 import '../domain/order.dart';
 import '../domain/order_repository.dart';
 import '../domain/create_order_params.dart';
@@ -11,7 +12,7 @@ import 'order_model.dart';
 
 class OrderRepositoryImpl implements OrderRepository {
   final ApiClient _client;
-  static const _cacheBoxName = 'orders_cache';
+  static const _cacheBoxName = LocalCache.ordersBox;
 
   OrderRepositoryImpl(this._client);
 

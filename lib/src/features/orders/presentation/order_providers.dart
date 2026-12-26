@@ -91,6 +91,7 @@ class OrdersNotifier extends StateNotifier<OrdersState> {
 
     try {
       final result = await _repository.getOrders();
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         orders: result.results,
@@ -99,6 +100,7 @@ class OrdersNotifier extends StateNotifier<OrdersState> {
       );
     } catch (e) {
       final cached = await _repository.getCachedOrders();
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         orders: cached,
@@ -115,12 +117,14 @@ class OrdersNotifier extends StateNotifier<OrdersState> {
 
     try {
       final result = await _repository.getOrders(cursor: state.nextCursor);
+      if (!mounted) return;
       state = state.copyWith(
         isLoadingMore: false,
         orders: [...state.orders, ...result.results],
         nextCursor: result.next,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(isLoadingMore: false);
     }
   }
@@ -129,6 +133,7 @@ class OrdersNotifier extends StateNotifier<OrdersState> {
 final ordersProvider = StateNotifierProvider<OrdersNotifier, OrdersState>((
   ref,
 ) {
+  ref.watch(isLoggedInProvider); // смена пользователя — данные с нуля
   return OrdersNotifier(ref.read(orderRepositoryProvider));
 });
 
@@ -167,15 +172,18 @@ class CreateOrderNotifier extends StateNotifier<CreateOrderState> {
 
     try {
       final order = await _repository.createOrder(params);
+      if (!mounted) return true;
       state = state.copyWith(isCreating: false, createdOrder: order);
       return true;
     } on DioException catch (e) {
+      if (!mounted) return false;
       state = state.copyWith(
         isCreating: false,
         error: e.response?.data.toString() ?? e.message,
       );
       return false;
     } catch (e) {
+      if (!mounted) return false;
       state = state.copyWith(
         isCreating: false,
         error: e.toString().replaceFirst('Exception: ', ''),
@@ -191,6 +199,7 @@ class CreateOrderNotifier extends StateNotifier<CreateOrderState> {
 
 final createOrderProvider =
     StateNotifierProvider<CreateOrderNotifier, CreateOrderState>((ref) {
+      ref.watch(isLoggedInProvider); // смена пользователя — данные с нуля
       return CreateOrderNotifier(ref.read(orderRepositoryProvider));
     });
 

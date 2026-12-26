@@ -24,4 +24,15 @@ class UserModel extends User {
       userType: json['user_type'] as String? ?? '',
     );
   }
+
+  // Обратное преобразование — для сохранения профиля на устройстве.
+  // Ключи те же, что у Django, поэтому читает его тот же fromJson
+  static Map<String, dynamic> toJson(User user) => {
+    'id': user.id,
+    'username': user.username,
+    'first_name': user.firstName,
+    'last_name': user.lastName,
+    'email': user.email,
+    'user_type': user.userType,
+  };
 }
